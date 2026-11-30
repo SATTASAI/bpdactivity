@@ -27,7 +27,7 @@ export async function flushNotifications(env) {
       const album = await env.DB.prepare('SELECT title,audience,created_by,deleted_at FROM activity_albums WHERE id=?').bind(row.album_id).first();
       if (album && !album.deleted_at) {
         const users = (await env.DB.prepare(`SELECT u.id,u.role FROM users u WHERE u.status='active' AND u.deleted_at IS NULL
-          AND u.role='teacher'
+          AND u.role IN ('teacher','staff','executive','superadmin')
           AND NOT EXISTS(SELECT 1 FROM viewer_accounts v WHERE v.user_id=u.id)
           AND (? != 'private' OR u.id=? OR u.role IN ('superadmin','executive')) ORDER BY u.id`)
           .bind(album.audience || 'public',album.created_by).all()).results || [];

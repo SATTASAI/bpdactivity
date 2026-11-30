@@ -16,7 +16,7 @@ function setup(audience='public') {
   return {sql,env:{DB,NOTIFY_API_KEY:'test-key'}};
 }
 const ready=(sql)=>sql.exec('UPDATE activity_notify_batches SET ready_at=0,locked_until=0');
-test('new album sends once to active teachers (not viewer/inactive/executive) with two links',async()=>{
+test('new album sends once to active teachers, staff, executives and admins (not viewer/inactive/student) with two links',async()=>{
   const {sql,env}=setup('staff'),calls=[];
   delete env.NOTIFY_API_KEY;
   env.ACTIVITY_NOTIFY={send:async message=>{calls.push(message);return {ok:true,id:1};}};
@@ -26,7 +26,7 @@ test('new album sends once to active teachers (not viewer/inactive/executive) wi
     await Promise.all([flushNotifications(env),flushNotifications(env)]);
     await flushNotifications(env);
     assert.equal(calls.length,1);
-    assert.deepEqual(calls[0].refs,['u:1','u:2']);
+    assert.deepEqual(calls[0].refs,['u:1','u:2','u:3']);
     assert.equal(calls[0].title,'อัลบั้มกิจกรรมใหม่');
     assert.equal(calls[0].body,'กิจกรรม');
     assert.deepEqual(calls[0].actions,[
@@ -54,14 +54,14 @@ test('API key fallback sends the album notification when there is no binding',as
     assert.equal(calls.length,1);assert.equal(calls[0].source,'bpdactivity-album');
   } finally {globalThis.fetch=original;sql.close();}
 });
-test('a new album changed to private is delivered only to its eligible teacher owner',async()=>{
+test('a new album changed to private is delivered only to its owner and executives/admins',async()=>{
   const {sql,env}=setup(),calls=[];
   env.ACTIVITY_NOTIFY={send:async message=>{calls.push(message);return {ok:true,id:1};}};
   try {
     await queueAlbumCreated(env,'folder1',1).run();ready(sql);
     sql.exec("UPDATE activity_albums SET audience='private'");
     await flushNotifications(env);
-    assert.deepEqual(calls.map(message=>message.refs),[['u:1']]);
+    assert.deepEqual(calls.map(message=>message.refs),[['u:1','u:3']]);
   } finally {sql.close();}
 });
 test('failures retry; deleted albums never send',async()=>{
