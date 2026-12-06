@@ -61,8 +61,12 @@ const confirmBox = (title, text, okLabel = "ยืนยัน") => new Promise(
   dialog.addEventListener("close", () => resolve(false), { once: true });
 });
 
+const SYSTEM_SSO = "https://system.banpadengschool.ac.th/api/activity-sso";
 function loginDialog() {
+  // ล็อกอินครั้งเดียว: ครั้งแรกในแท็บนี้ให้ไปเช็ก session ของ system ก่อน (ล็อกอิน system อยู่ = เข้าได้ทันที)
+  try { if (!sessionStorage.getItem("ssoTried")) { sessionStorage.setItem("ssoTried", "1"); location.href = SYSTEM_SSO; return; } } catch { /* */ }
   openDialog(`<h2>เข้าสู่ระบบ</h2><p class="hint">ใช้บัญชีเดียวกับระบบ system.banpadengschool.ac.th</p>
+    <a class="btn ghost" href="${SYSTEM_SSO}" style="display:block;text-align:center;margin:0 0 12px">เข้าผ่านระบบบริหารโรงเรียน (system)</a>
     <label class="field">อีเมล<input name="email" type="email" autocomplete="username" required></label>
     <label class="field">รหัสผ่าน<input name="password" type="password" autocomplete="current-password" required></label>
     <p class="err"></p>
@@ -153,7 +157,7 @@ function renderTop() {
   if (state.user) {
     el.innerHTML = `<span class="who">${ICON.user} ${esc(state.user.full_name)}</span>
       <button class="btn ghost sm" id="logoutBtn" title="ออกจากระบบ">${ICON.logout}<span class="hide-sm">ออก</span></button>`;
-    $("#logoutBtn").onclick = async () => { await api("/api/logout", { method: "POST" }).catch(() => {}); state.user = null; renderTop(); route(); };
+    $("#logoutBtn").onclick = async () => { await api("/api/logout", { method: "POST" }).catch(() => {}); try { sessionStorage.setItem("ssoTried", "1"); } catch { /* */ } state.user = null; renderTop(); route(); };
   } else {
     el.innerHTML = `<button class="btn ghost sm" id="loginBtn">${ICON.login} ครูเข้าสู่ระบบ</button>`;
     $("#loginBtn").onclick = loginDialog;
@@ -168,7 +172,7 @@ function accountDialog() {
     <button type="button" class="btn ghost" id="accountLogout">${ICON.logout} ออกจากระบบ</button></div>
     <div class="dlg-actions"><button class="btn" value="cancel" formnovalidate>ปิด</button></div>`, async () => {});
   $("#accountLogout").onclick = async () => {
-    await api("/api/logout", { method: "POST" }).catch(() => {});
+    await api("/api/logout", { method: "POST" }).catch(() => {}); try { sessionStorage.setItem("ssoTried", "1"); } catch { /* */ }
     state.user = null; dialog.close(); renderTop(); route();
   };
 }
@@ -789,6 +793,7 @@ window.addEventListener("popstate", onNavigate);
 
 (async () => {
   try { state.user = (await api("/api/me")).user; } catch {}
+  if (state.user) { try { sessionStorage.removeItem("ssoTried"); } catch { /* */ } }
   // กลับมาที่แท็บ → ตรวจ/ต่ออายุ session
   document.addEventListener("visibilitychange", async () => {
     if (document.hidden) return;
