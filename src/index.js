@@ -19,7 +19,8 @@ const THUMB_SIZE = 600;
 const SECURITY_HEADERS = {
   "X-Content-Type-Options": "nosniff",
   "Referrer-Policy": "strict-origin-when-cross-origin",
-  "X-Frame-Options": "DENY",
+  // ฝังได้เฉพาะ portal (system) ที่เปิดระบบเต็มจอในแอปบน iPhone
+  "Content-Security-Policy": "frame-ancestors 'self' https://system.banpadengschool.ac.th",
   "Permissions-Policy": "camera=(), microphone=(), geolocation=()",
 };
 
