@@ -43,7 +43,9 @@ const { _handleForTests: handle, ensureSchema } = await import("../src/index.js"
 const { runSync } = await import("../src/sync.js");
 const sql = new DatabaseSync(":memory:");
 sql.exec(`CREATE TABLE users (id INTEGER PRIMARY KEY, email TEXT, password_hash TEXT, password_salt TEXT, full_name TEXT, role TEXT, status TEXT, session_version INTEGER DEFAULT 1, deleted_at TEXT);
-  CREATE TABLE viewer_accounts (user_id INTEGER PRIMARY KEY);`);
+  CREATE TABLE viewer_accounts (user_id INTEGER PRIMARY KEY);
+  CREATE TABLE auth_sessions (id TEXT PRIMARY KEY, user_id INTEGER NOT NULL, revoked_at TEXT);
+  CREATE TABLE sso_code_parents (code_hash TEXT PRIMARY KEY, parent_sid TEXT NOT NULL, expires_at INTEGER NOT NULL);`);
 const salt = generateSalt();
 const hash = await hashPassword("pass1234", salt);
 const add = sql.prepare("INSERT INTO users (id,email,password_hash,password_salt,full_name,role,status) VALUES (?,?,?,?,?,?, 'active')");
@@ -61,7 +63,21 @@ const call = async (path, { method = "GET", body, cookie, headers = {} } = {}) =
   const res = await handle(new Request(O + path, { method, body, headers: h }), env, ctx);
   return { res, data: res.headers.get("Content-Type")?.includes("json") ? await res.json() : await res.text() };
 };
-const loginAs = async (email) => { const { res } = await call("/api/login", { method: "POST", body: { email, password: "pass1234" } }); assert.equal(res.status, 200); return res.headers.get("Set-Cookie").split(";")[0]; };
+// ล็อกอินที่ portal เท่านั้น: จำลองการกดไอคอนใน portal (session portal → รหัส SSO ผูก session → /sso)
+const { createHash: sha, randomBytes: rnd } = await import("node:crypto");
+let portalSeq = 0;
+async function ssoAs(email, { portalSid } = {}) {
+  await call("/api/me"); // เตรียม schema (activity_sso_codes)
+  const u = sql.prepare("SELECT id, session_version FROM users WHERE email = ?").get(email);
+  const psid = portalSid || `portal-${++portalSeq}`;
+  sql.prepare("INSERT OR IGNORE INTO auth_sessions (id, user_id) VALUES (?, ?)").run(psid, u.id);
+  const code = rnd(32).toString("hex"), h = sha("sha256").update(code).digest("hex"), exp = Math.floor(Date.now() / 1000) + 60;
+  sql.prepare("INSERT INTO activity_sso_codes VALUES (?, ?, ?, ?)").run(h, u.id, u.session_version ?? 1, exp);
+  sql.prepare("INSERT INTO sso_code_parents VALUES (?, ?, ?)").run(h, psid, exp);
+  const r = await handle(new Request(`${O}/sso?code=${code}`), env, ctx);
+  return { cookie: (r.headers.get("Set-Cookie") || "").split(";")[0], psid };
+}
+const loginAs = async (email) => { const { cookie } = await ssoAs(email); assert.match(cookie, /^bpd_activity=/); return cookie; };
 
 test("วันที่และชื่อโฟลเดอร์", () => {
   assert.equal(thaiDateLabel("2026-10-30"), "30 ต.ค. 2569");
@@ -69,8 +85,9 @@ test("วันที่และชื่อโฟลเดอร์", () => {
 });
 
 test("ขั้นตอนครบ: ล็อกอิน สร้างงาน อัพภาพ ดูสาธารณะ แก้ไข ลบ", async () => {
-  assert.equal((await call("/api/login", { method: "POST", body: { email: "t1@x.th", password: "wrong" } })).res.status, 401);
-  assert.equal((await call("/api/login", { method: "POST", body: { email: "new@x.th", password: "pass1234" } })).res.status, 403);
+  // ล็อกอินที่ portal เท่านั้น: หน้าล็อกอินเดิมใช้ไม่ได้แล้ว · บัญชีที่ยังไม่มีบทบาทเข้าผ่าน portal ไม่ได้
+  assert.equal((await call("/api/login", { method: "POST", body: { email: "t1@x.th", password: "pass1234" } })).res.status, 410);
+  assert.equal((await ssoAs("new@x.th")).cookie, "");
   assert.equal((await call("/api/albums", { method: "POST", body: { title: "x" } })).res.status, 401);
 
   const c1 = await loginAs("t1@x.th");
@@ -295,12 +312,27 @@ test("SSO จาก system: รหัสใช้ครั้งเดียว"
   const code = randomBytes(32).toString("hex"), uid = sql.prepare("SELECT id FROM users WHERE email = 't1@x.th'").get().id;
   const sv = sql.prepare("SELECT session_version FROM users WHERE id = ?").get(uid).session_version;
   sql.prepare("INSERT INTO activity_sso_codes VALUES (?, ?, ?, ?)").run(createHash("sha256").update(code).digest("hex"), uid, sv, Math.floor(Date.now() / 1000) + 60);
+  sql.prepare("INSERT OR IGNORE INTO auth_sessions (id, user_id) VALUES ('portal-sso', ?)").run(uid);
+  sql.prepare("INSERT INTO sso_code_parents VALUES (?, 'portal-sso', ?)").run(createHash("sha256").update(code).digest("hex"), Math.floor(Date.now() / 1000) + 60);
   const r1 = await handle(new Request(`${O}/sso?code=${code}`), env, ctx);
   assert.equal(r1.status, 302);
   const c = (r1.headers.get("Set-Cookie") || "").split(";")[0];
   assert.match(c, /^bpd_activity=/);
   assert.equal((await call("/api/me", { cookie: c })).data.user.full_name, "ครูหนึ่ง");
   assert.equal((await handle(new Request(`${O}/sso?code=${code}`), env, ctx)).headers.get("Set-Cookie"), null);
+});
+
+test("session เดียวกับ portal: รหัสไม่ผูก session portal = ไม่ได้ cookie · ออกจาก portal = ใช้ cookie เดิมไม่ได้", async () => {
+  const { createHash, randomBytes } = await import("node:crypto");
+  const { clearPortalSessionCache } = await import("../src/lib/portal-session.js");
+  const code = randomBytes(32).toString("hex");
+  sql.prepare("INSERT INTO activity_sso_codes VALUES (?, ?, ?, ?)").run(createHash("sha256").update(code).digest("hex"), 1, 1, Math.floor(Date.now() / 1000) + 60);
+  assert.equal((await handle(new Request(`${O}/sso?code=${code}`), env, ctx)).headers.get("Set-Cookie"), null);
+  const { cookie, psid } = await ssoAs("t1@x.th");
+  assert.equal((await call("/api/me", { cookie })).data.user.full_name, "ครูหนึ่ง");
+  sql.prepare("UPDATE auth_sessions SET revoked_at = datetime('now') WHERE id = ?").run(psid);
+  clearPortalSessionCache();
+  assert.equal((await call("/api/me", { cookie })).data.user, null);
 });
 
 test("เปลี่ยน Audience หลายอัลบั้มพร้อมกัน", async () => {

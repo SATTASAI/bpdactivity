@@ -62,19 +62,15 @@ const confirmBox = (title, text, okLabel = "ยืนยัน") => new Promise(
 });
 
 const SYSTEM_SSO = "https://system.banpadengschool.ac.th/api/activity-sso";
+const PORTAL_LOGOUT = "https://system.banpadengschool.ac.th/logout.html";
 function loginDialog() {
-  // ล็อกอินครั้งเดียว: ครั้งแรกในแท็บนี้ให้ไปเช็ก session ของ system ก่อน (ล็อกอิน system อยู่ = เข้าได้ทันที)
+  // ไม่มีหน้าล็อกอินของระบบนี้แล้ว: ครั้งแรกในแท็บนี้ไปขอ session จาก portal ทันที · ลองแล้วไม่สำเร็จ = ให้กดปุ่มเอง (กันวนซ้ำ)
   try { if (!sessionStorage.getItem("ssoTried")) { sessionStorage.setItem("ssoTried", "1"); location.href = SYSTEM_SSO; return; } } catch { /* */ }
-  openDialog(`<h2>เข้าสู่ระบบ</h2><p class="hint">ใช้บัญชีเดียวกับระบบ system.banpadengschool.ac.th</p>
-    <a class="btn ghost" href="${SYSTEM_SSO}" style="display:block;text-align:center;margin:0 0 12px">เข้าผ่านระบบบริหารโรงเรียน (system)</a>
-    <label class="field">อีเมล<input name="email" type="email" autocomplete="username" required></label>
-    <label class="field">รหัสผ่าน<input name="password" type="password" autocomplete="current-password" required></label>
-    <p class="err"></p>
-    <div class="dlg-actions"><button class="btn ghost" value="cancel" formnovalidate>ยกเลิก</button><button class="btn" value="ok">เข้าสู่ระบบ</button></div>`,
-  async (fd) => {
-    const { user } = await api("/api/login", { method: "POST", body: { email: fd.get("email"), password: fd.get("password") } });
-    state.user = user; renderTop(); route(); toast(`ยินดีต้อนรับ ${user.full_name}`);
-  });
+  openDialog(`<h2>เข้าสู่ระบบ</h2><p class="hint">เข้าสู่ระบบที่ portal โรงเรียน (system.banpadengschool.ac.th) ครั้งเดียว ใช้ได้ทุกระบบ</p>
+    <a class="btn" id="ssoLogin" href="${SYSTEM_SSO}" style="display:block;text-align:center;margin:0 0 12px">เข้าสู่ระบบผ่าน portal</a>
+    <div class="dlg-actions"><button class="btn ghost" value="cancel" formnovalidate>ยกเลิก</button></div>`,
+  async () => {});
+  $("#ssoLogin").onclick = () => { try { sessionStorage.removeItem("ssoTried"); } catch { /* */ } };
 }
 
 function albumDialog(album) {
@@ -157,7 +153,8 @@ function renderTop() {
   if (state.user) {
     el.innerHTML = `<span class="who">${ICON.user} ${esc(state.user.full_name)}</span>
       <button class="btn ghost sm" id="logoutBtn" title="ออกจากระบบ">${ICON.logout}<span class="hide-sm">ออก</span></button>`;
-    $("#logoutBtn").onclick = async () => { await api("/api/logout", { method: "POST" }).catch(() => {}); try { sessionStorage.setItem("ssoTried", "1"); } catch { /* */ } state.user = null; renderTop(); route(); };
+    // session เดียวกับ portal: ออกจากระบบที่นี่ = ออกจาก portal และทุกระบบ
+    $("#logoutBtn").onclick = async () => { await api("/api/logout", { method: "POST" }).catch(() => {}); location.href = PORTAL_LOGOUT; };
   } else {
     el.innerHTML = `<button class="btn ghost sm" id="loginBtn">${ICON.login} ครูเข้าสู่ระบบ</button>`;
     $("#loginBtn").onclick = loginDialog;
@@ -172,8 +169,8 @@ function accountDialog() {
     <button type="button" class="btn ghost" id="accountLogout">${ICON.logout} ออกจากระบบ</button></div>
     <div class="dlg-actions"><button class="btn" value="cancel" formnovalidate>ปิด</button></div>`, async () => {});
   $("#accountLogout").onclick = async () => {
-    await api("/api/logout", { method: "POST" }).catch(() => {}); try { sessionStorage.setItem("ssoTried", "1"); } catch { /* */ }
-    state.user = null; dialog.close(); renderTop(); route();
+    await api("/api/logout", { method: "POST" }).catch(() => {});
+    location.href = PORTAL_LOGOUT;
   };
 }
 $("#navAccount").onclick = () => { closeMobileMenu(); accountDialog(); };

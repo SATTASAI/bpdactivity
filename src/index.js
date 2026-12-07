@@ -4,6 +4,7 @@ import { NOTIFY_DDL, queueAlbumCreated, flushNotifications } from "./notify.js";
 // - ทุกคนดูภาพได้ (สาธารณะ) · ครูล็อกอินด้วยบัญชีเดียวกับ system เพื่ออัพโหลด/แก้ไข/ลบ
 // - ภาพเก็บใน Google Drive: โฟลเดอร์ "ชื่องาน (30 ต.ค. 2569)" ใต้ ACTIVITY_DRIVE_FOLDER_ID
 import {schoolPasskeys} from './lib/school-passkeys.js';
+import { portalSessionActive, takeParentSid } from "./lib/portal-session.js";
 import { verifyPassword, signJWT, verifyJWT, buildSessionCookie, buildClearCookie, AUTH_COOKIE_NAME } from "./crypto.js";
 import * as drive from "./drive.js";
 import { runSync, displayDims } from "./sync.js";
@@ -161,10 +162,12 @@ async function currentUser(request, env) {
   const user = await env.DB.prepare("SELECT id, email, full_name, role, status, session_version, deleted_at FROM users WHERE id = ?")
     .bind(payload.sub).first().catch(() => null);
   if (!canUse(user)) return null;
+  // session เดียวกับ portal: ออกจากระบบที่ portal = ออกที่นี่ด้วย (token ที่ไม่ได้มาจาก portal ใช้ไม่ได้)
+  if (!await portalSessionActive(env.DB, payload.psid, user.id)) return null;
   // เปลี่ยนรหัสผ่าน/ออกจากทุกอุปกรณ์ใน system → session ที่นี่หมดอายุด้วย
   if (user.session_version != null && Number(payload.sv || 1) !== Number(user.session_version)) return null;
   if (await isViewerAccount(env, user.id)) return null;
-  return { _iat: Number(payload.iat || 0), _sv: user.session_version ?? 1, id: user.id, email: user.email, full_name: user.full_name, role: user.role, is_admin: ADMIN_ROLES.includes(user.role) };
+  return { _iat: Number(payload.iat || 0), _sv: user.session_version ?? 1, _psid: payload.psid, id: user.id, email: user.email, full_name: user.full_name, role: user.role, is_admin: ADMIN_ROLES.includes(user.role) };
 }
 
 const canManageAlbum = (user, album) => user.is_admin || Number(album.created_by) === Number(user.id);
@@ -188,31 +191,7 @@ function cleanAudience(value) {
 // ลบภาพได้เฉพาะผู้ดูแลระบบ (ผู้ใช้ทุกคนอัพโหลดได้)
 const canDeletePhoto = (user) => !!user?.is_admin;
 
-const handleSchoolPasskeys=schoolPasskeys({currentUser,verifyPassword,roles:ROLES,issue:async(request,env,u)=>json({ok:true,user:{id:u.id,email:u.email,full_name:u.full_name,role:u.role,is_admin:ADMIN_ROLES.includes(u.role)}},200,{'Set-Cookie':buildSessionCookie(await signJWT({sub:u.id,sv:u.session_version||1,app:'activity'},await jwtSecret(env))),'Cache-Control':'no-store'})});
-
-async function login(request, env) {
-  const body = await request.json().catch(() => ({}));
-  const email = String(body.email || "").trim().toLowerCase();
-  const password = String(body.password || "");
-  if (!email || !password) return fail("กรุณากรอกอีเมลและรหัสผ่าน");
-  const ip = request.headers.get("CF-Connecting-IP") || "";
-  const { n } = await env.DB.prepare("SELECT COUNT(*) AS n FROM activity_login_failures WHERE email = ? AND at > datetime('now','-15 minutes')").bind(email).first();
-  if (n >= 8) return fail("ลองเข้าสู่ระบบผิดหลายครั้ง กรุณารอ 15 นาที", 429);
-
-  const user = await env.DB.prepare("SELECT id, email, full_name, role, status, password_hash, password_salt, session_version, deleted_at FROM users WHERE lower(email) = ?")
-    .bind(email).first();
-  const ok = user && await verifyPassword(password, user.password_salt, user.password_hash);
-  if (!ok) {
-    await env.DB.prepare("INSERT INTO activity_login_failures (email, ip) VALUES (?, ?)").bind(email, ip).run();
-    return fail("อีเมลหรือรหัสผ่านไม่ถูกต้อง", 401);
-  }
-  if (!canUse(user) || await isViewerAccount(env, user.id)) {
-    return fail("บัญชีนี้ยังไม่มีสิทธิ์อัพโหลดภาพ (ต้องได้รับการกำหนดบทบาทในระบบ system ก่อน)", 403);
-  }
-  await env.DB.prepare("DELETE FROM activity_login_failures WHERE email = ? OR at < datetime('now','-1 day')").bind(email).run();
-  const token = await signJWT({ sub: user.id, sv: user.session_version ?? 1, app: "activity" }, await jwtSecret(env));
-  return json({ user: { id: user.id, full_name: user.full_name, role: user.role, is_admin: ADMIN_ROLES.includes(user.role) } }, 200, { "Set-Cookie": buildSessionCookie(token) });
-}
+const handleSchoolPasskeys=schoolPasskeys({currentUser,verifyPassword,roles:ROLES,issue:async()=>fail('เข้าสู่ระบบผ่าน portal ที่ system.banpadengschool.ac.th เท่านั้น',410)});
 
 // ---------- อัลบั้ม ----------
 // ภาพปกอัตโนมัติ (เมื่อยังไม่ได้ตั้งภาพปกเอง): ภาพที่สัดส่วนใกล้กรอบปกอัลบั้ม (กว้าง:สูง ≈ 1.75) ที่สุด
@@ -669,14 +648,15 @@ async function handle(request, env, ctx) {
   await ensureSchema(env);
 
   if(path.startsWith("/api/passkeys"))return handleSchoolPasskeys(request,env);
-  if (path === "/api/login" && method === "POST") return login(request, env);
+  // ล็อกอินที่ portal เท่านั้น (system.banpadengschool.ac.th) — ระบบนี้ไม่มีหน้าล็อกอินของตัวเองแล้ว
+  if (path === "/api/login" && method === "POST") return fail("เข้าสู่ระบบผ่าน portal ที่ system.banpadengschool.ac.th เท่านั้น", 410);
   if (path === "/api/logout" && method === "POST") return json({ ok: true }, 200, { "Set-Cookie": buildClearCookie() });
 
   const user = await currentUser(request, env);
   const response = await handleApi(request, env, ctx, url, path, method, user);
   // ต่ออายุ session อัตโนมัติ (ออกใหม่วันละครั้ง) → ล็อกอินค้างไว้จนกว่าจะกดออกจากระบบ
   if (user && Date.now() / 1000 - user._iat > SESSION_REFRESH_SECONDS && !response.headers.has("Set-Cookie")) {
-    const token = await signJWT({ sub: user.id, sv: user._sv, app: "activity" }, await jwtSecret(env));
+    const token = await signJWT({ sub: user.id, sv: user._sv, app: "activity", psid: user._psid }, await jwtSecret(env));
     const out = new Response(response.body, response);
     out.headers.append("Set-Cookie", buildSessionCookie(token));
     return out;
@@ -693,13 +673,17 @@ async function ssoLogin(url, env) {
   const home = new Response(null, { status: 302, headers: { Location: "/", "Cache-Control": "no-store", "Referrer-Policy": "no-referrer" } });
   const code = String(url.searchParams.get("code") || "");
   if (!/^[0-9a-f]{64}$/.test(code)) return home;
+  const codeHash = await sha256Hex(code);
   const row = await env.DB.prepare("DELETE FROM activity_sso_codes WHERE code_hash = ? AND expires_at >= ? RETURNING user_id, session_version")
-    .bind(await sha256Hex(code), Math.floor(Date.now() / 1000)).first();
+    .bind(codeHash, Math.floor(Date.now() / 1000)).first();
   if (!row) return home;
+  // session เดียวกับ portal: รหัสต้องผูกกับ session portal
+  const psid = await takeParentSid(env.DB, codeHash);
+  if (!psid) return home;
   const user = await env.DB.prepare("SELECT id, role, status, session_version, deleted_at FROM users WHERE id = ?").bind(row.user_id).first();
   if (!canUse(user) || await isViewerAccount(env, user.id)) return home;
   if (user.session_version != null && Number(row.session_version) !== Number(user.session_version)) return home;
-  const token = await signJWT({ sub: user.id, sv: user.session_version ?? 1, app: "activity" }, await jwtSecret(env));
+  const token = await signJWT({ sub: user.id, sv: user.session_version ?? 1, app: "activity", psid }, await jwtSecret(env));
   home.headers.append("Set-Cookie", buildSessionCookie(token));
   return home;
 }
