@@ -60,6 +60,7 @@ teaching-media, evaluatesystem และ school-cooperative ความผิ�
 - ภาพส่งผ่าน Worker (`/img/:id/thumb|full`) ห้ามแชร์โฟลเดอร์ Drive เป็นสาธารณะ
 - school-announcement ดึงข้อมูลอัลบั้มจากเว็บนี้ — อย่าเปลี่ยนรูปแบบ API สาธารณะโดยไม่ตรวจฝั่งนั้น
 
+- ตอนเปิดภาพขนาดจริง ปัดได้เฉพาะเปลี่ยนภาพซ้าย-ขวา ห้ามย้อนหน้า ออกด้วยปุ่มกากบาท ส่วนปุ่มวาร์ปทำงานเหมือนเดิม (คำสั่งผู้ใช้ 23 ธ.ค. 2569)
 - ฝังหน้าเว็บได้เฉพาะตัวเองและ portal (CSP `frame-ancestors 'self' https://system.banpadengschool.ac.th` แทน X-Frame-Options DENY) เพื่อให้แอป portal บน iPhone เปิดระบบเต็มจอในแอป (คำสั่งผู้ใช้ 6 ธ.ค. 2569)
 
 ## ข้อตกลงการเขียนโค้ด
