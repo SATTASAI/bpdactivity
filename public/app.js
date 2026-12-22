@@ -677,6 +677,8 @@ function openLightbox(i) {
   previousOverflow = document.body.style.overflow;
   lb.hidden = false; document.body.style.overflow = "hidden";
   layout.inert = true; $(".topbar").inert = true; $("#bottomNav").inert = true;
+  // รายการประวัติกันชน: ท่าปัดย้อนหน้าที่หลุดมาจะไม่พาออกจากภาพ (ดู onNavigate)
+  if (!history.state?.lightbox) history.pushState({ lightbox: true }, "");
   showLb(); $(".lb-close").focus();
 }
 function closeLightbox() {
@@ -685,6 +687,7 @@ function closeLightbox() {
   layout.inert = false; $(".topbar").inert = false; $("#bottomNav").inert = false;
   document.body.style.overflow = previousOverflow;
   if (lbOpener?.isConnected) lbOpener.focus();
+  if (history.state?.lightbox) history.back();
 }
 function showLb() {
   const p = state.photos[lbIndex]; if (!p) return;
@@ -735,14 +738,24 @@ document.addEventListener("keydown", (e) => {
   if (e.key === "ArrowRight") step(1);
   if (e.key === "Tab") trapTab(e, lb);
 });
+// นิ้วที่เริ่มจากขอบจอคือท่าย้อน/ไปหน้าถัดไปของ iOS → ยกเลิกท่านั้น เหลือแค่ปัดเปลี่ยนภาพ
+// การยกเลิกทำให้ click ไม่เกิดเอง จึงจำปุ่มที่แตะไว้แล้วสั่งกดให้ตอนยกนิ้ว
+const EDGE = 32;
 let touch = null;
 lb.addEventListener("touchstart", (e) => {
-  touch = e.touches.length === 1 ? { x: e.touches[0].clientX, y: e.touches[0].clientY } : null;
-}, { passive: true });
+  if (e.touches.length !== 1) { touch = null; return; }
+  const { clientX: x, clientY: y } = e.touches[0];
+  touch = { x, y, tap: null };
+  const zoomed = (window.visualViewport?.scale || 1) > 1.01;
+  if (!zoomed && e.cancelable && (x <= EDGE || x >= window.innerWidth - EDGE)) {
+    e.preventDefault(); touch.tap = e.target.closest("button, a");
+  }
+}, { passive: false });
 lb.addEventListener("touchend", (e) => {
   if (!touch || e.touches.length) { touch = null; return; }
   const dx = e.changedTouches[0].clientX - touch.x, dy = e.changedTouches[0].clientY - touch.y;
   if (Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy) * 1.3) step(dx < 0 ? 1 : -1);
+  else if (touch.tap && Math.hypot(dx, dy) < 10) touch.tap.click();
   touch = null;
 }, { passive: true });
 lb.addEventListener("touchcancel", () => { touch = null; }, { passive: true });
@@ -767,7 +780,11 @@ function normalizeUrl() {
   return clean;
 }
 let lastRouteKey = null;
-function onNavigate() { if (normalizeUrl() !== lastRouteKey) route(); }
+function onNavigate() {
+  if (normalizeUrl() !== lastRouteKey) return route();
+  // ย้อนหน้าระหว่างดูภาพ → อยู่ที่ภาพเดิม ออกด้วยปุ่มกากบาท (คำสั่งผู้ใช้ 23 ธ.ค. 2569)
+  if (!lb.hidden && !history.state?.lightbox) history.pushState({ lightbox: true }, "");
+}
 function route() {
   lastRouteKey = normalizeUrl();
   const albumId = routeAlbumId();

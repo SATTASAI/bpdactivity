@@ -143,6 +143,7 @@ label.field input:focus { border-color: var(--primary); }
 .err { color: var(--danger); font-size: 13px; min-height: 1.2em; margin: 0 0 8px; }
 .dlg-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 8px; }
 .lightbox { position: fixed; inset: 0; z-index: 60; background: rgba(5,13,25,.97); display: flex; align-items: center; justify-content: center; padding: 66px 72px 90px; color: white; }
+html:has(.lightbox:not([hidden])) { overscroll-behavior-x: none; }
 .lightbox img { display: block; max-width: 100%; max-height: 100%; width: auto; height: auto; object-fit: contain; }
 .lb-status { text-align: center; padding: 20px; color: #ced9e6; }
 .lb-btn { position: absolute; border: 1px solid #ffffff26; background: #ffffff16; color: white; width: 46px; height: 46px; border-radius: 50%; display: grid; place-items: center; }
