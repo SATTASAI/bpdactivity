@@ -1,4 +1,5 @@
 import {mountFacebookPicker} from "/facebook-picker.js";
+import {savePhotos, usesShareSheet} from "/photo-download.js";
 // หน้าเว็บภาพกิจกรรม: #/ = รายการงาน, #/album/:id = ภาพในงาน
 const $ = (sel, el = document) => el.querySelector(sel);
 const app = $("#app");
@@ -443,7 +444,7 @@ function renderAlbum() {
   const a = state.album;
   const manage = canManage();
   const coverId = a.cover_id || a.cover_photo_id || state.photos[0]?.id;
-  const selectable = state.photos.filter(canDelete);
+  const selectable = state.photos; // ทุกคนที่ดูอัลบั้มได้เลือกภาพเพื่อดาวน์โหลดได้ · ย้าย/ลบเฉพาะผู้ดูแล
   if (!selectable.length) state.selecting = false;
   const sel = state.selected;
   app.innerHTML = `<a class="back" href="#/">${ICON.back} กลับหน้ารวม</a>
@@ -462,16 +463,17 @@ function renderAlbum() {
     ${state.selecting ? `<div class="select-bar" role="toolbar" aria-label="จัดการภาพที่เลือก">
       <span><b id="selCount">${sel.size}</b> ภาพที่เลือก</span>
       <button class="btn ghost sm" id="selAll">${sel.size === selectable.length ? "ไม่เลือกทั้งหมด" : "เลือกทั้งหมด"}</button>
-      <button class="btn ghost sm" id="selMove" ${sel.size ? "" : "disabled"}>${ICON.folder} ย้ายไปอัลบั้มอื่น</button>
-      <button class="btn danger sm" id="selDelete" ${sel.size ? "" : "disabled"}>${ICON.trash} ลบที่เลือก</button>
+      <button class="btn sm" id="selDownload" ${sel.size ? "" : "disabled"}>${ICON.download} ดาวน์โหลดที่เลือก</button>
+      ${canDelete() ? `<button class="btn ghost sm" id="selMove" ${sel.size ? "" : "disabled"}>${ICON.folder} ย้ายไปอัลบั้มอื่น</button>
+      <button class="btn danger sm" id="selDelete" ${sel.size ? "" : "disabled"}>${ICON.trash} ลบที่เลือก</button>` : ""}
     </div>` : ""}
     ${state.user ? `<div class="dropzone" id="drop">${ICON.upload}<div><b>เลือกภาพ</b> หรือลากภาพมาวางที่นี่ (เลือกได้ไม่จำกัดจำนวน)</div><small>JPG, PNG, WEBP, HEIC · ไม่เกิน 25 MB ต่อภาพ</small>
       <input id="files" type="file" accept="image/*" multiple hidden></div><div id="progress"></div>` : ""}
     ${manage ? '<section id="facebookJobs" class="facebook-jobs" aria-live="polite"></section>' : ""}
     ${state.photos.length ? `<div class="photos${state.selecting ? " selecting" : ""}">${state.photos.map((p, i) => `
-      <div class="photo${sel.has(p.id) ? " picked" : ""}${state.selecting && !canDelete(p) ? " locked" : ""}" data-i="${i}" data-id="${p.id}" tabindex="0" role="button" aria-label="${state.selecting ? "เลือก" : "ดู"}ภาพ ${i + 1}: ${esc(p.file_name)}"${state.selecting ? ` aria-pressed="${sel.has(p.id)}"` : ""}>
+      <div class="photo${sel.has(p.id) ? " picked" : ""}" data-i="${i}" data-id="${p.id}" tabindex="0" role="button" aria-label="${state.selecting ? "เลือก" : "ดู"}ภาพ ${i + 1}: ${esc(p.file_name)}"${state.selecting ? ` aria-pressed="${sel.has(p.id)}"` : ""}>
         <img src="/img/${p.id}/thumb?v=3" alt="${esc(p.file_name)}" loading="lazy">
-        ${state.selecting && canDelete(p) ? `<span class="tick" aria-hidden="true">${sel.has(p.id) ? "✓" : ""}</span>` : ""}
+        ${state.selecting ? `<span class="tick" aria-hidden="true">${sel.has(p.id) ? "✓" : ""}</span>` : ""}
         ${p.id === coverId && !state.selecting ? `<span class="badge">ภาพปก</span>` : ""}
         ${state.user && !state.selecting ? `<div class="ph-actions">
           ${manage && p.id !== coverId ? `<button data-cover="${p.id}" title="ตั้งเป็นภาพปก">${ICON.star}</button>` : ""}
@@ -487,12 +489,13 @@ function renderAlbum() {
       if (sel.size === selectable.length) sel.clear(); else selectable.forEach((p) => sel.add(p.id));
       renderAlbum();
     };
-    $("#selDelete").onclick = async () => {
+    $("#selDownload").onclick = () => downloadPhotos(state.photos.filter((p) => sel.has(p.id)));
+    if (canDelete()) $("#selDelete").onclick = async () => {
       const ids = [...sel];
       if (!await confirmBox(`ลบ ${ids.length} ภาพ?`, "ภาพจะถูกย้ายไปถังขยะใน Drive (กู้คืนได้ภายใน 30 วัน)", "ลบภาพ")) return;
       await bulkAction("/api/photos/delete", { ids }, (r) => `ลบแล้ว ${r.deleted} ภาพ`);
     };
-    $("#selMove").onclick = () => moveDialog([...sel]);
+    if (canDelete()) $("#selMove").onclick = () => moveDialog([...sel]);
   }
   if (manage) {
     $("#audQuick").onchange = async (e) => {
@@ -513,8 +516,7 @@ function renderAlbum() {
     const tile = e.target.closest(".photo");
     if (state.selecting) {
       if (!tile) return;
-      const id = Number(tile.dataset.id), p = state.photos[Number(tile.dataset.i)];
-      if (!canDelete(p)) return toast("เลือกได้เฉพาะภาพที่คุณมีสิทธิ์จัดการ", true);
+      const id = Number(tile.dataset.id);
       sel.has(id) ? sel.delete(id) : sel.add(id);
       renderAlbum();
       $(`.photo[data-id="${id}"]`)?.focus();
@@ -556,6 +558,35 @@ async function moveDialog(ids) {
     <p class="err"></p>
     <div class="dlg-actions"><button class="btn ghost" value="cancel" formnovalidate>ยกเลิก</button><button class="btn" value="ok">${ICON.folder} ย้ายภาพ</button></div>`,
   async (fd) => { await bulkAction("/api/photos/move", { ids, album_id: Number(fd.get("album")) }, (r) => `ย้ายแล้ว ${r.moved} ภาพ`); });
+}
+
+// ดาวน์โหลดเฉพาะภาพที่เลือกลงเครื่อง (ภาพต้นฉบับ)
+async function downloadPhotos(photos, released) {
+  if (!photos.length || dialog.open) return;
+  const abort = new AbortController();
+  openDialog(`<h2>ดาวน์โหลด ${photos.length} ภาพ</h2><p class="hint" id="dlStatus" role="status"></p>
+    <div class="progress"><div class="bar"><i id="dlBar" style="width:0%"></i></div></div>
+    <div class="dlg-actions"><button class="btn ghost" value="cancel" formnovalidate>ยกเลิก</button><button class="btn" type="button" id="dlSave" hidden></button></div>`, async () => {});
+  dialog.addEventListener("close", () => abort.abort(), { once: true });
+  const button = $("#dlSave");
+  const ui = {
+    status: (text, ratio) => { if (abort.signal.aborted) return; $("#dlStatus").textContent = text; $("#dlBar").style.width = `${Math.round(ratio * 100)}%`; },
+    waitTap: (count) => new Promise((resolve, reject) => {
+      button.innerHTML = `${ICON.download} บันทึก ${count} ภาพ`; button.hidden = false; button.focus();
+      button.onclick = () => { button.hidden = true; resolve(); };
+      abort.signal.addEventListener("abort", () => reject(abort.signal.reason), { once: true });
+    }),
+  };
+  try {
+    const { saved, failed } = await savePhotos(photos, { ui, signal: abort.signal, released });
+    dialog.close();
+    if (failed) return toast(saved ? `ดาวน์โหลดแล้ว ${saved} ภาพ · ไม่สำเร็จ ${failed} ภาพ` : "ดาวน์โหลดไม่สำเร็จ ลองอีกครั้ง", true);
+    toast(`ดาวน์โหลดแล้ว ${saved} ภาพ`);
+    if (state.selecting && state.album) { state.selecting = false; state.selected.clear(); renderAlbum(); }
+  } catch (x) {
+    if (abort.signal.aborted) return;
+    dialog.close(); toast("ดาวน์โหลดไม่สำเร็จ ลองอีกครั้ง", true);
+  }
 }
 
 // ดาวน์โหลดทั้งอัลบั้มเป็น .zip (อัลบั้มใหญ่แบ่งเป็นหลายไฟล์)
@@ -703,6 +734,11 @@ function showLb() {
   $("#lbDownload").href = `/img/${p.id}/full?download=1`;
   $(".lb-prev").hidden = $(".lb-next").hidden = state.photos.length < 2;
 }
+// iPhone: ปุ่มดาวน์โหลดภาพเดียวเปิดแผ่นแชร์เพื่อบันทึกลงแอปรูปภาพ ไม่เปิดหน้า Safari
+$("#lbDownload").addEventListener("click", (e) => {
+  if (!usesShareSheet()) return;
+  e.preventDefault(); downloadPhotos([state.photos[lbIndex]]);
+});
 const step = (d) => {
   if (state.photos.length < 2) return;
   lbIndex = (lbIndex + d + state.photos.length) % state.photos.length; showLb();
@@ -715,7 +751,7 @@ lb.addEventListener("click", (e) => {
 app.addEventListener("keydown", (e) => {
   const tile = e.target.closest(".photo");
   if (tile && e.target === tile && (e.key === "Enter" || e.key === " ")) {
-    e.preventDefault(); openLightbox(Number(tile.dataset.i));
+    e.preventDefault(); state.selecting ? tile.click() : openLightbox(Number(tile.dataset.i));
   }
 });
 function trapTab(e, root) {
@@ -759,6 +795,32 @@ lb.addEventListener("touchend", (e) => {
   touch = null;
 }, { passive: true });
 lb.addEventListener("touchcancel", () => { touch = null; }, { passive: true });
+
+// ---------- กดภาพค้าง = บันทึกภาพต้นฉบับลงเครื่อง ----------
+// ใช้แทนเมนูกดค้างของเบราว์เซอร์ ซึ่งในหน้าอัลบั้มจะได้แค่ภาพย่อ
+const HOLD_MS = 500;
+let hold = null, holdEndedAt = 0;
+const endHold = () => { if (!hold) return; clearTimeout(hold.timer); if (hold.fired) { holdEndedAt = Date.now(); hold.release(); } hold = null; };
+document.addEventListener("touchstart", (e) => {
+  endHold();
+  if (e.touches.length !== 1 || dialog.open) return;
+  const tile = e.target.closest(".photo"), big = e.target.id === "lbImg";
+  if (!big && (!tile || state.selecting || e.target.closest(".ph-actions"))) return;
+  const photo = state.photos[big ? lbIndex : Number(tile.dataset.i)];
+  if (!photo) return;
+  const { clientX: x, clientY: y } = e.touches[0];
+  const current = hold = { x, y, fired: false };
+  const released = new Promise((resolve) => { current.release = resolve; });
+  current.timer = setTimeout(() => { current.fired = true; touch = null; downloadPhotos([photo], released); }, HOLD_MS);
+}, { passive: true });
+document.addEventListener("touchmove", (e) => {
+  if (hold && !hold.fired && Math.hypot(e.touches[0].clientX - hold.x, e.touches[0].clientY - hold.y) > 10) endHold();
+}, { passive: true });
+document.addEventListener("touchend", endHold, { passive: true });
+document.addEventListener("touchcancel", endHold, { passive: true });
+document.addEventListener("contextmenu", (e) => { if (hold) e.preventDefault(); });
+// ยกนิ้วหลังกดค้างต้องไม่นับเป็นการแตะเปิดภาพ
+document.addEventListener("click", (e) => { if (e.isTrusted && Date.now() - holdEndedAt < 400) { e.preventDefault(); e.stopPropagation(); } }, true);
 
 // Restore the loaded list and its scroll position when returning from an album.
 let listScroll = 0;
