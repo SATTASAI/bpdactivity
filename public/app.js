@@ -561,7 +561,7 @@ async function moveDialog(ids) {
 }
 
 // ดาวน์โหลดเฉพาะภาพที่เลือกลงเครื่อง (ภาพต้นฉบับ)
-async function downloadPhotos(photos, released) {
+async function downloadPhotos(photos) {
   if (!photos.length || dialog.open) return;
   const abort = new AbortController();
   openDialog(`<h2>ดาวน์โหลด ${photos.length} ภาพ</h2><p class="hint" id="dlStatus" role="status"></p>
@@ -578,7 +578,7 @@ async function downloadPhotos(photos, released) {
     }),
   };
   try {
-    const { saved, failed } = await savePhotos(photos, { ui, signal: abort.signal, released });
+    const { saved, failed } = await savePhotos(photos, { ui, signal: abort.signal });
     dialog.close();
     if (failed) return toast(saved ? `ดาวน์โหลดแล้ว ${saved} ภาพ · ไม่สำเร็จ ${failed} ภาพ` : "ดาวน์โหลดไม่สำเร็จ ลองอีกครั้ง", true);
     toast(`ดาวน์โหลดแล้ว ${saved} ภาพ`);
@@ -796,11 +796,31 @@ lb.addEventListener("touchend", (e) => {
 }, { passive: true });
 lb.addEventListener("touchcancel", () => { touch = null; }, { passive: true });
 
-// ---------- กดภาพค้าง = บันทึกภาพต้นฉบับลงเครื่อง ----------
+// ---------- กดภาพค้าง = ขึ้นตัวเลือกดาวน์โหลด (ไม่โหลดเอง) ----------
 // ใช้แทนเมนูกดค้างของเบราว์เซอร์ ซึ่งในหน้าอัลบั้มจะได้แค่ภาพย่อ
+function photoMenu(photo) {
+  if (dialog.open) return;
+  openDialog(`<h2>ดาวน์โหลดภาพ</h2>
+    <div class="dl-parts"><button class="btn" type="button" data-act="one">${ICON.download} ดาวน์โหลดภาพนี้</button>
+      <button class="btn ghost" type="button" data-act="many">${ICON.select} เลือกหลายภาพ</button>
+      <button class="btn ghost" type="button" data-act="album">${ICON.folder} ดาวน์โหลดทั้งอัลบั้ม (ZIP)</button></div>
+    <div class="dlg-actions"><button class="btn ghost" value="cancel" formnovalidate>ยกเลิก</button></div>`, async () => {});
+  const actions = {
+    one: () => downloadPhotos([photo]),
+    many: () => {
+      if (!lb.hidden) closeLightbox();
+      state.selecting = true; state.selected.clear(); state.selected.add(photo.id); renderAlbum();
+    },
+    album: () => downloadAlbum(state.album),
+  };
+  // ทำต่อหลังกล่องปิดสนิท เพราะการดาวน์โหลดใช้กล่องเดียวกัน
+  $("#dialogForm").querySelectorAll("[data-act]").forEach((b) => { b.onclick = () => {
+    dialog.addEventListener("close", actions[b.dataset.act], { once: true }); dialog.close();
+  }; });
+}
 const HOLD_MS = 500;
 let hold = null, holdEndedAt = 0;
-const endHold = () => { if (!hold) return; clearTimeout(hold.timer); if (hold.fired) { holdEndedAt = Date.now(); hold.release(); } hold = null; };
+const endHold = () => { if (!hold) return; clearTimeout(hold.timer); if (hold.fired) holdEndedAt = Date.now(); hold = null; };
 document.addEventListener("touchstart", (e) => {
   endHold();
   if (e.touches.length !== 1 || dialog.open) return;
@@ -810,8 +830,7 @@ document.addEventListener("touchstart", (e) => {
   if (!photo) return;
   const { clientX: x, clientY: y } = e.touches[0];
   const current = hold = { x, y, fired: false };
-  const released = new Promise((resolve) => { current.release = resolve; });
-  current.timer = setTimeout(() => { current.fired = true; touch = null; downloadPhotos([photo], released); }, HOLD_MS);
+  current.timer = setTimeout(() => { current.fired = true; touch = null; photoMenu(photo); }, HOLD_MS);
 }, { passive: true });
 document.addEventListener("touchmove", (e) => {
   if (hold && !hold.fired && Math.hypot(e.touches[0].clientX - hold.x, e.touches[0].clientY - hold.y) > 10) endHold();
