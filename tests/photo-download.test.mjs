@@ -53,3 +53,15 @@ test("ยกเลิกแล้วหยุดทันที", async (t) => {
   await assert.rejects(savePhotos(photos(3), { ui: makeUi(), signal: c.signal, share: false, gap: 0, save: (f) => { saved.push(f); c.abort(); } }));
   assert.equal(saved.length, 1);
 });
+
+test("กดค้าง: รอยกนิ้วก่อนเปิดแผ่นแชร์", async (t) => {
+  mockFetch(t);
+  let release, shared = 0;
+  const released = new Promise((r) => { release = r; });
+  const done = savePhotos(photos(1), { ui: makeUi(), share: true, released, nav: { async share() { shared++; } } });
+  await new Promise((r) => setTimeout(r, 30));
+  assert.equal(shared, 0);
+  release();
+  assert.deepEqual(await done, { saved: 1, failed: 0 });
+  assert.equal(shared, 1);
+});

@@ -561,7 +561,7 @@ async function moveDialog(ids) {
 }
 
 // ดาวน์โหลดเฉพาะภาพที่เลือกลงเครื่อง (ภาพต้นฉบับ)
-async function downloadPhotos(photos) {
+async function downloadPhotos(photos, released) {
   if (!photos.length || dialog.open) return;
   const abort = new AbortController();
   openDialog(`<h2>ดาวน์โหลด ${photos.length} ภาพ</h2><p class="hint" id="dlStatus" role="status"></p>
@@ -578,7 +578,7 @@ async function downloadPhotos(photos) {
     }),
   };
   try {
-    const { saved, failed } = await savePhotos(photos, { ui, signal: abort.signal });
+    const { saved, failed } = await savePhotos(photos, { ui, signal: abort.signal, released });
     dialog.close();
     if (failed) return toast(saved ? `ดาวน์โหลดแล้ว ${saved} ภาพ · ไม่สำเร็จ ${failed} ภาพ` : "ดาวน์โหลดไม่สำเร็จ ลองอีกครั้ง", true);
     toast(`ดาวน์โหลดแล้ว ${saved} ภาพ`);
@@ -795,6 +795,32 @@ lb.addEventListener("touchend", (e) => {
   touch = null;
 }, { passive: true });
 lb.addEventListener("touchcancel", () => { touch = null; }, { passive: true });
+
+// ---------- กดภาพค้าง = บันทึกภาพต้นฉบับลงเครื่อง ----------
+// ใช้แทนเมนูกดค้างของเบราว์เซอร์ ซึ่งในหน้าอัลบั้มจะได้แค่ภาพย่อ
+const HOLD_MS = 500;
+let hold = null, holdEndedAt = 0;
+const endHold = () => { if (!hold) return; clearTimeout(hold.timer); if (hold.fired) { holdEndedAt = Date.now(); hold.release(); } hold = null; };
+document.addEventListener("touchstart", (e) => {
+  endHold();
+  if (e.touches.length !== 1 || dialog.open) return;
+  const tile = e.target.closest(".photo"), big = e.target.id === "lbImg";
+  if (!big && (!tile || state.selecting || e.target.closest(".ph-actions"))) return;
+  const photo = state.photos[big ? lbIndex : Number(tile.dataset.i)];
+  if (!photo) return;
+  const { clientX: x, clientY: y } = e.touches[0];
+  const current = hold = { x, y, fired: false };
+  const released = new Promise((resolve) => { current.release = resolve; });
+  current.timer = setTimeout(() => { current.fired = true; touch = null; downloadPhotos([photo], released); }, HOLD_MS);
+}, { passive: true });
+document.addEventListener("touchmove", (e) => {
+  if (hold && !hold.fired && Math.hypot(e.touches[0].clientX - hold.x, e.touches[0].clientY - hold.y) > 10) endHold();
+}, { passive: true });
+document.addEventListener("touchend", endHold, { passive: true });
+document.addEventListener("touchcancel", endHold, { passive: true });
+document.addEventListener("contextmenu", (e) => { if (hold) e.preventDefault(); });
+// ยกนิ้วหลังกดค้างต้องไม่นับเป็นการแตะเปิดภาพ
+document.addEventListener("click", (e) => { if (e.isTrusted && Date.now() - holdEndedAt < 400) { e.preventDefault(); e.stopPropagation(); } }, true);
 
 // Restore the loaded list and its scroll position when returning from an album.
 let listScroll = 0;
