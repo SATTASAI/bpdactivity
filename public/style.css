@@ -227,7 +227,7 @@ label.field[hidden] { display: none; }
 .btn.on { background: var(--primary-soft); border-color: var(--primary); }
 .select-bar { position: sticky; top: var(--header-height); z-index: 5; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; background: #fff; border: 1px solid var(--primary); border-radius: 8px; padding: 10px 12px; margin-bottom: 16px; box-shadow: 0 6px 18px rgba(8, 45, 98, .08); }
 .select-bar > span { margin-right: auto; font-size: 14px; }
-.photo, .lightbox img { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
+.photo { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
 .photos.selecting .photo { cursor: pointer; }
 .photo.picked { outline: 3px solid var(--primary); outline-offset: -3px; }
 .photo.picked img { opacity: .82; }
