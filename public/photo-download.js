@@ -47,9 +47,8 @@ function saveFile(file) {
   setTimeout(() => URL.revokeObjectURL(url), 60000);
 }
 
-// released: Promise ที่เสร็จเมื่อยกนิ้ว (ใช้กับการกดค้าง)
 // ui: { status(text, ratio), waitTap(count) → Promise } · คืน { saved, failed }
-export async function savePhotos(photos, { ui, signal, share = usesShareSheet(), nav = navigator, save = saveFile, gap = 400, released }) {
+export async function savePhotos(photos, { ui, signal, share = usesShareSheet(), nav = navigator, save = saveFile, gap = 400 }) {
   const namer = fileNamer();
   let saved = 0, failed = 0, loaded = 0;
   const load = async (p) => {
@@ -78,7 +77,6 @@ export async function savePhotos(photos, { ui, signal, share = usesShareSheet(),
     if (!ready.length) continue;
     ui.status(batches.length > 1 ? `ชุดที่ ${i + 1}/${batches.length} พร้อมบันทึก ${ready.length} ภาพ` : `พร้อมบันทึก ${ready.length} ภาพ`, loaded / photos.length);
     // iOS ให้เปิดแผ่นแชร์ได้เฉพาะหลังแตะไม่นาน: ลองเปิดเลย ถ้าโหลดนานหรือปิดแผ่นไป ให้แตะปุ่มอีกครั้ง
-    await released; // กดค้างอยู่: iOS ให้เปิดแผ่นแชร์ได้หลังยกนิ้วเท่านั้น
     for (;;) {
       signal?.throwIfAborted();
       try { await nav.share({ files: ready }); break; }
