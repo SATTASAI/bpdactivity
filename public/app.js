@@ -796,8 +796,8 @@ lb.addEventListener("touchend", (e) => {
 }, { passive: true });
 lb.addEventListener("touchcancel", () => { touch = null; }, { passive: true });
 
-// ---------- กดภาพค้าง = ขึ้นตัวเลือกดาวน์โหลด (ไม่โหลดเอง) ----------
-// ใช้แทนเมนูกดค้างของเบราว์เซอร์ ซึ่งในหน้าอัลบั้มจะได้แค่ภาพย่อ
+// ---------- กดภาพค้างในหน้าอัลบั้ม = ขึ้นตัวเลือกดาวน์โหลด (ไม่โหลดเอง) ----------
+// ใช้แทนเมนูกดค้างของเครื่องซึ่งจะได้แค่ภาพย่อ · หน้าดูภาพใหญ่ใช้เมนูของเครื่อง (Save to Photos ได้ต้นฉบับ)
 function photoMenu(photo) {
   if (dialog.open) return;
   openDialog(`<h2>ดาวน์โหลดภาพ</h2>
@@ -808,7 +808,6 @@ function photoMenu(photo) {
   const actions = {
     one: () => downloadPhotos([photo]),
     many: () => {
-      if (!lb.hidden) closeLightbox();
       state.selecting = true; state.selected.clear(); state.selected.add(photo.id); renderAlbum();
     },
     album: () => downloadAlbum(state.album),
@@ -824,13 +823,13 @@ const endHold = () => { if (!hold) return; clearTimeout(hold.timer); if (hold.fi
 document.addEventListener("touchstart", (e) => {
   endHold();
   if (e.touches.length !== 1 || dialog.open) return;
-  const tile = e.target.closest(".photo"), big = e.target.id === "lbImg";
-  if (!big && (!tile || state.selecting || e.target.closest(".ph-actions"))) return;
-  const photo = state.photos[big ? lbIndex : Number(tile.dataset.i)];
+  const tile = e.target.closest(".photo");
+  if (!tile || state.selecting || e.target.closest(".ph-actions")) return;
+  const photo = state.photos[Number(tile.dataset.i)];
   if (!photo) return;
   const { clientX: x, clientY: y } = e.touches[0];
   const current = hold = { x, y, fired: false };
-  current.timer = setTimeout(() => { current.fired = true; touch = null; photoMenu(photo); }, HOLD_MS);
+  current.timer = setTimeout(() => { current.fired = true; photoMenu(photo); }, HOLD_MS);
 }, { passive: true });
 document.addEventListener("touchmove", (e) => {
   if (hold && !hold.fired && Math.hypot(e.touches[0].clientX - hold.x, e.touches[0].clientY - hold.y) > 10) endHold();
