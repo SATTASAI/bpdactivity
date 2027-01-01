@@ -115,7 +115,7 @@ test("ขั้นตอนครบ: ล็อกอิน สร้างง�
   assert.equal((await call(`/img/${photoId}/thumb`)).data, "THUMB");
   assert.equal((await call(`/img/${photoId}/full`)).data, "FULL");
 
-  // ครูอีกคนแก้ไข/ลบงานไม่ได้ แต่ผู้ดูแลทำได้
+  // ครูอีกคนแก้ไขงาน/ลบภาพไม่ได้
   const c2 = await loginAs("t2@x.th");
   assert.equal((await call(`/api/albums/${id}`, { method: "PATCH", body: { title: "y" }, cookie: c2 })).res.status, 403);
   assert.equal((await call(`/api/photos/${photoId}`, { method: "DELETE", cookie: c2 })).res.status, 403);
@@ -125,7 +125,10 @@ test("ขั้นตอนครบ: ล็อกอิน สร้างง�
   const cA = await loginAs("admin@x.th");
   assert.equal((await call(`/api/photos/${photoId}`, { method: "DELETE", cookie: cA })).res.status, 200);
   assert.equal((await call(`/img/${photoId}/full`)).res.status, 404);
-  assert.equal((await call(`/api/albums/${id}`, { method: "DELETE", cookie: c1 })).res.status, 200);
+  // ลบงานได้เฉพาะผู้ดูแล (26 พ.ย. 2569) แม้เป็นเจ้าของงานก็ลบไม่ได้
+  assert.equal((await call(`/api/albums/${id}`, { method: "DELETE", cookie: c1 })).res.status, 403);
+  assert.equal((await call("/api/albums")).data.albums.length, 1);
+  assert.equal((await call(`/api/albums/${id}`, { method: "DELETE", cookie: cA })).res.status, 200);
   assert.equal((await call("/api/albums")).data.albums.length, 0);
 
   // เปลี่ยนรหัสผ่านใน system (session_version เพิ่ม) → หลุดจากระบบนี้ด้วย
