@@ -167,6 +167,7 @@ function accountDialog() {
   if (!state.user) return loginDialog();
   openDialog(`<h2>บัญชีของฉัน</h2><p class="hint">${esc(state.user.full_name)}</p>
     <div class="account-actions"><a class="btn ghost" href="/passkeys.html">${ICON.user} ตั้งค่า Face ID / Passkey</a>
+    <a class="btn ghost" href="/manual.html">คู่มือการใช้งาน</a>
     <button type="button" class="btn ghost" id="accountLogout">${ICON.logout} ออกจากระบบ</button></div>
     <div class="dlg-actions"><button class="btn" value="cancel" formnovalidate>ปิด</button></div>`, async () => {});
   $("#accountLogout").onclick = async () => {
